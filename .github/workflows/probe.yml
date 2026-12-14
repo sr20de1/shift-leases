@@ -1,0 +1,22 @@
+name: Probe lease sources
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r scraper/requirements.txt && playwright install --with-deps chromium
+      - name: Probe every source
+        working-directory: scraper
+        run: python scrape.py --probe | tee probe-report.txt
+      - name: Save report, screenshots and page HTML
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe-results
+          path: |
+            scraper/probe-report.txt
+            scraper/probe/
