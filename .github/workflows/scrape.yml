@@ -1,6 +1,6 @@
 name: Update lease specials
 on:
-  schedule: [{cron: "0 10 */2 * *"}]   # every other day (fits the free 500-call plan). Change to "0 10 * * *" for daily on a paid plan.
+  schedule: [{cron: "0 14 5,15,25 * *"}]   # the 5th, 15th and 25th of each month, around 9-10am Eastern
   workflow_dispatch:
 permissions: {contents: write}
 jobs:
