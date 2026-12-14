@@ -49,6 +49,9 @@
   .sa-facts dt{font-size:12px;color:var(--sa-muted);margin:0 0 2px}
   .sa-facts dd{margin:0;font-size:15px;font-weight:500}
   .sa-note{font-size:13px;color:var(--sa-muted);margin:0;line-height:1.45}
+  .sa-more{font-size:12px;color:var(--sa-muted);line-height:1.5}
+  .sa-more summary{cursor:pointer;color:var(--sa-ink);font-size:13px}
+  .sa-more p{margin:8px 0 0}
   .sa-foot{margin-top:auto;display:flex;justify-content:space-between;align-items:center;gap:12px}
   .sa-exp{font-size:12px;color:var(--sa-muted)}
   .sa-cta{font:inherit;font-size:14px;font-weight:500;text-decoration:none;background:var(--sa-ink);color:#fff;padding:10px 18px;border-radius:10px}
@@ -60,10 +63,10 @@
 <script>
 (function(){
   // 1) Point this at the leases.json your GitHub Pages site publishes (see README)
-  var DATA_URL = "https://sr20de1.github.io/shift-leases/data/leases.json";
+  var DATA_URL = "https://YOUR-GITHUB-USERNAME.github.io/shift-leases/data/leases.json";
   // 2) Where "Get this deal" sends people (your Squarespace contact/inquiry page)
   var INQUIRY_URL = "/contact";
-  var STALE_AFTER_HOURS = 48; // hide the whole feed if the scraper stops updating
+  var STALE_AFTER_HOURS = 288; // 12 days: hide the feed if it hasn't updated since well before the next run // hide the whole feed if the scraper stops updating
 
   var state = { all: [], make: "All", sort: "pay" };
   var $ = function(id){ return document.getElementById(id); };
@@ -81,6 +84,8 @@
       var link = INQUIRY_URL + "?deal=" + encodeURIComponent(l.year+" "+l.make+" "+l.model);
       var rebate = l.rebates_required && l.rebates_required.length
         ? '<p class="sa-note">Requires: ' + l.rebates_required.map(esc).join(", ") + '</p>' : "";
+      var note = l.rebate_note ? '<p class="sa-note">Also available: '+esc(l.rebate_note)+'</p>' : '';
+      var more = l.details ? '<details class="sa-more"><summary>Offer details</summary><p>'+esc(l.details)+'</p></details>' : '';
       var img = l.image_url
         ? '<img loading="lazy" src="'+esc(l.image_url)+'" alt="'+esc(l.year+" "+l.make+" "+l.model)+'">'
         : '<span>Photo coming soon</span>';
@@ -91,9 +96,9 @@
         '<dl class="sa-facts">'+
           '<div><dt>Miles per year</dt><dd>'+Number(l.miles_per_year).toLocaleString("en-US")+'</dd></div>'+
           '<div><dt>Due at signing</dt><dd>'+money(l.due_at_signing)+'</dd></div>'+
-          '<div><dt>Money down</dt><dd>'+money(l.down_payment)+'</dd></div>'+
-          '<div><dt>Rebates</dt><dd>'+(l.rebates_applied ? money(l.rebates_applied)+' applied' : 'None')+'</dd></div>'+
-        '</dl>'+ rebate +
+          '<div><dt>Money down</dt><dd>'+(l.down_payment == null ? 'See details' : money(l.down_payment))+'</dd></div>'+
+          '<div><dt>Rebates</dt><dd>'+(l.rebates_applied ? money(l.rebates_applied)+' applied' : 'None required')+'</dd></div>'+
+        '</dl>'+ rebate + note + more +
         '<div class="sa-foot"><span class="sa-exp">'+(l.expires ? 'Ends '+esc(l.expires) : '')+'</span>'+
         '<a class="sa-cta" href="'+link+'">Get this deal</a></div></div></article>';
     }).join("");
