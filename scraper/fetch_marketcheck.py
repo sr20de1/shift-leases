@@ -20,39 +20,39 @@ MAKES = ["nissan", "lexus", "infiniti", "chevrolet", "honda", "bmw", "porsche", 
                                                        # add "toyota" etc. here if you want more brands
 ROWS = 50
 MAX_CALLS = int(os.environ.get("MAX_CALLS", "70"))       # per run safety cap (each brand takes ~1-4 calls)
-MAX_CARRY_DAYS = 12                                    # a failed brand keeps its last good offers until the next scheduled run
+MAX_CARRY_DAYS = 35                                    # a failed brand keeps its last good offers until the next monthly run
 MIN_KEEP_RATIO = 0.5
 BASE = "https://api.marketcheck.com/v2/search/car/incentive"
 OUT = Path(__file__).resolve().parent.parent / "data" / "leases.json"
-DISCLAIMER = ("Offers are advertised by manufacturers and vary by region and dealer. All offers require approved "
-              "credit and exclude taxes, registration, and fees unless stated. Always confirm final terms with "
-              "Shift Auto before signing.")
+DISCLAIMER = ("For general reference only; these are not offers from Shift Auto. Figures come from manufacturer-advertised "
+              "programs, vary by region and dealer, and may have changed or ended. Actual terms require approved credit "
+              "and exclude taxes, registration, and fees unless stated. Contact Shift Auto to confirm current terms.")
 
-# ---- What to show: the 3 best-selling models per brand (edit freely), one offer per model ----
+# ---- What to show: the 5 best-selling models per brand (edit freely), one offer per model ----
 # Based on approximate recent U.S. sales rankings, not a live source. Names are matched loosely
 # (case, dashes and a leading make name are ignored; "EV"/"Electric" variants count as different models).
 # The run log lists every model MarketCheck returned that was NOT matched, so you can fix any naming gaps.
 TOP_MODELS = {
-    "nissan": ["Rogue", "Sentra", "Kicks"],
-    "lexus": ["RX", "NX", "TX"],
-    "infiniti": ["QX60", "QX50", "QX80"],
-    "chevrolet": ["Silverado 1500", "Equinox", "Trax"],
-    "honda": ["CR-V", "Civic", "Accord"],
-    "bmw": ["X3", "X5", "X1"],
-    "porsche": ["Macan", "Cayenne", "911"],
-    "ford": ["F-150", "Explorer", "Escape"],
-    "kia": ["Sportage", "Telluride", "Sorento"],
-    "hyundai": ["Tucson", "Santa Fe", "Elantra"],
-    "mazda": ["CX-5", "CX-50", "CX-30"],
-    "genesis": ["GV70", "GV80", "G80"],
-    "lincoln": ["Corsair", "Nautilus", "Aviator"],
-    "cadillac": ["Escalade", "XT5", "Lyriq"],
-    "volkswagen": ["Tiguan", "Atlas", "Taos"],
-    "subaru": ["Forester", "Outback", "Crosstrek"],
-    "jeep": ["Grand Cherokee", "Wrangler", "Compass"],
+    "nissan": ["Rogue", "Sentra", "Kicks", "Altima", "Pathfinder"],
+    "lexus": ["RX", "NX", "TX", "GX", "ES"],
+    "infiniti": ["QX60", "QX50", "QX80", "QX55"],
+    "chevrolet": ["Silverado 1500", "Equinox", "Trax", "Traverse", "Tahoe"],
+    "honda": ["CR-V", "Civic", "Accord", "Pilot", "HR-V"],
+    "bmw": ["X3", "X5", "X1", "3 Series", "5 Series"],
+    "porsche": ["Macan", "Cayenne", "911", "Taycan", "Panamera"],
+    "ford": ["F-150", "Explorer", "Escape", "Bronco Sport", "Maverick"],
+    "kia": ["Sportage", "Telluride", "Sorento", "Seltos", "K4"],
+    "hyundai": ["Tucson", "Santa Fe", "Elantra", "Palisade", "Kona"],
+    "mazda": ["CX-5", "CX-50", "CX-30", "CX-90", "Mazda3"],
+    "genesis": ["GV70", "GV80", "G80", "G70", "GV60"],
+    "lincoln": ["Corsair", "Nautilus", "Aviator", "Navigator"],
+    "cadillac": ["Escalade", "XT5", "Lyriq", "Optiq", "Vistiq"],
+    "volkswagen": ["Tiguan", "Atlas", "Taos", "Atlas Cross Sport", "ID.4"],
+    "subaru": ["Forester", "Outback", "Crosstrek", "Ascent", "Impreza"],
+    "jeep": ["Grand Cherokee", "Wrangler", "Compass", "Gladiator", "Wagoneer"],
     "dodge": ["Charger", "Durango", "Hornet"],
-    "ram": ["1500", "2500", "ProMaster"],
-    "gmc": ["Sierra 1500", "Terrain", "Acadia"],
+    "ram": ["1500", "2500", "3500", "ProMaster"],
+    "gmc": ["Sierra 1500", "Terrain", "Acadia", "Yukon", "Canyon"],
 }
 PREFERRED_MILES = 10000     # prefer 10k miles/year; otherwise the closest allowance available
 
@@ -62,14 +62,14 @@ def model_family(make_slug, model):
     m = _norm(model)
     for pre in (make_slug, "chevy", "vw"):
         if m.startswith(pre + " "): m = m[len(pre) + 1:]
-    for key in TOP_MODELS.get(make_slug, []):
+    for key in sorted(TOP_MODELS.get(make_slug, []), key=lambda x: -len(x)):   # longest name first
         k = _norm(key)
         if m == k or (m.startswith(k + " ") and not re.search(r"\b(ev|electric|bev)\b", m[len(k):])):
             return key
     return None
 
 def pick_best(leases, make_slug):
-    """One offer per top model: mileage closest to 10k first, then lowest monthly payment."""
+    """One offer per top model (up to 5 per brand): mileage closest to 10k first, then lowest monthly payment."""
     best, unmatched = {}, {}
     for l in leases:
         fam = model_family(make_slug, l["model"])
@@ -109,14 +109,44 @@ def mdy(s):
     try: return dt.datetime.strptime(s, "%m/%d/%Y").date().isoformat()
     except Exception: return None
 
+def term_in_months(a):
+    t, unit = a.get("term"), str(a.get("term_unit") or "months").lower()
+    if not t: return None
+    if unit.startswith("year"): return int(t * 12)
+    if unit.startswith("mo") or unit in ("m", "mos"): return int(t)
+    return None
+
+def annual_miles(limit, text, term_months):
+    """Mileage PER YEAR. MarketCheck's mileage_limit is sometimes per year (10,000) and sometimes the
+    total over the term (e.g. 30,000 on a 36-month lease). We use: explicit 'X miles per year' wording in the
+    disclosure; a limit of 15,000 or less as per-year; a larger limit only if it converts cleanly to a normal
+    yearly allowance (a multiple of 500, e.g. 32,500 over 39 months = 10,000/yr). Anything unclear or
+    contradictory is dropped, never guessed."""
+    said = {int(x.replace(",", "")) for x in re.findall(r"([\d,]{4,6})\s*(?:miles|mi)\s*(?:per|/|a|each)\s*(?:year|yr)\b", text, re.I)}
+    derived = None
+    if limit:
+        if limit <= 15000: derived = int(limit)
+        elif term_months:
+            per_year = limit * 12 / term_months; r = round(per_year / 500) * 500
+            if 5000 <= r <= 15000 and abs(per_year - r) <= r * 0.005: derived = int(r)
+    if said and derived: return (derived, "") if derived in said else (None, "mileage conflict")
+    if said: return (next(iter(said)), "") if len(said) == 1 else (None, "mileage unclear")
+    return (derived, "") if derived else (None, "mileage unclear")
+
+def due_from_text(text):
+    """Only used when the data has no due_at_signing field: accept an amount the disclosure explicitly labels
+    'due at signing'. If the text gives conflicting amounts, return None (never guess)."""
+    found = set(re.findall(r"\$\s?([\d,]+(?:\.\d\d)?)\s*(?:total\s*)?(?:due at (?:lease )?(?:signing|inception)|due at lease signing)", text, re.I))
+    found |= set(re.findall(r"due at (?:lease )?(?:signing|inception)[^$\d]{0,25}\$\s?([\d,]+(?:\.\d\d)?)", text, re.I))
+    vals = {int(float(x.replace(",", ""))) for x in found}
+    return vals.pop() if len(vals) == 1 else None
+
 def normalize(item, today):
     """Map one MarketCheck listing to a card. Returns (lease|None, reason_if_dropped)."""
     o = item.get("offer", {}); v = (o.get("vehicles") or [{}])[0]; a = (o.get("amounts") or [{}])[0]
     text = " ".join(o.get("disclaimers") or [])
-    miles = o.get("mileage_limit") or None
-    if not miles:
-        m = re.search(r"([\d,]{4,6})\s*miles\s*(?:per|/|a)\s*year", text, re.I)
-        miles = int(m.group(1).replace(",", "")) if m else None
+    term_months = term_in_months(a)
+    miles, miles_why = annual_miles(o.get("mileage_limit"), text, term_months)
     down = o.get("down_payment")
     if down is None:
         m = re.search(r"\$([\d,]+)\s*(?:customer\s*)?down payment", text, re.I)
@@ -124,8 +154,8 @@ def normalize(item, today):
     cash, group = o.get("cashback_amount") or 0, (o.get("cashback_target_group") or "").strip()
     lease = {
         "make": v.get("make"), "model": v.get("model"), "year": v.get("year"), "trim": v.get("trim") or "",
-        "monthly_payment": a.get("monthly"), "term_months": a.get("term") if a.get("term_unit", "months") == "months" else None,
-        "miles_per_year": miles, "due_at_signing": o.get("due_at_signing"), "down_payment": down,
+        "monthly_payment": a.get("monthly"), "term_months": term_months,
+        "miles_per_year": miles, "due_at_signing": o.get("due_at_signing") or due_from_text(text), "down_payment": down,
         "rebates_applied": 0 if group else cash,                      # untargeted cash is applied inside the advertised terms
         "rebates_required": [],
         "rebate_note": f"${cash:,} rebate for {group}; confirm eligibility" if cash and group else "",
@@ -135,13 +165,16 @@ def normalize(item, today):
         "source": "marketcheck/" + (item.get("source") or ""), "source_url": o.get("offer_link") or "",
         "offer_id": item.get("base_sha") or item.get("id"),
     }
-    need = ("make", "model", "year", "monthly_payment", "term_months", "miles_per_year", "due_at_signing")
+    need = ("make", "model", "year", "monthly_payment", "term_months", "miles_per_year")
+    if not miles and miles_why: return None, miles_why
     missing = [k for k in need if not lease.get(k)]
     if missing: return None, "missing " + "/".join(missing)
+    # Due at signing may be absent only if money down is stated (shown as "See details" for due at signing).
+    if not lease["due_at_signing"] and not lease["down_payment"]: return None, "missing due_at_signing and money down"
     if not lease["expires"]: return None, "no expiration date"
     if lease["expires"] < today: return None, "expired"
     if lease["valid_from"] and lease["valid_from"] > today: return None, "not started yet"
-    if not (99 <= lease["monthly_payment"] <= 4000) or lease["due_at_signing"] < lease["monthly_payment"]: return None, "implausible numbers"
+    if not (99 <= lease["monthly_payment"] <= 4000) or (lease["due_at_signing"] and lease["due_at_signing"] < lease["monthly_payment"]): return None, "implausible numbers"
     return lease, ""
 
 def main():
@@ -169,16 +202,22 @@ def main():
                 start += len(d.get("listings", []))
                 if not d.get("listings") or start >= d.get("num_found", 0): break
             if unsupported: problems.append(f"{make}: not supported by MarketCheck (404)"); final += carry; continue
-            valid, drops, seen = [], {}, set()
+            valid, drops, seen, samples = [], {}, set(), {}
             for it in raw:
                 l, why = normalize(it, today)
-                if not l: drops[why] = drops.get(why, 0) + 1; continue
+                if not l:
+                    drops[why] = drops.get(why, 0) + 1
+                    if why not in samples and len(samples) < 3:
+                        ofr = it.get("offer", {}); samples[why] = {k: ofr.get(k) for k in ("amounts", "due_at_signing", "mileage_limit", "down_payment")}
+                    continue
                 if l["offer_id"] in seen: continue
                 seen.add(l["offer_id"]); l["feed"] = make; l["scraped_on"] = today; valid.append(l)
             kept, unmatched = pick_best(valid, make)
             print(f"{make}: {len(raw)} lease offers, {len(valid)} valid, {len(kept)} shown "
                   f"({', '.join(k['model'] + ' ' + str(k['miles_per_year']) + 'mi' for k in kept) or 'none'})"
                   + (f"; dropped: {drops}" if drops else ""))
+            for why, ex in samples.items(): print(f"   example of '{why}': {ex}")
+            if not raw: print("   note: MarketCheck returned no lease offers for this brand")
             if unmatched: print(f"   other models (not top 3): {dict(sorted(unmatched.items(), key=lambda x: -x[1])[:8])}")
             if old and not kept:
                 problems.append(f"{make}: no valid offers for its top models (was {len(old)}); kept previous"); kept = carry
