@@ -1,0 +1,133 @@
+<!-- Paste into a Squarespace Code Block (uncheck "Display Source"). Requires Business plan or higher. -->
+<div id="sa-leases" class="sa">
+  <div class="sa-bar">
+    <div class="sa-filters" id="sa-filters" role="group" aria-label="Filter by make"></div>
+    <label class="sa-sort">Sort
+      <select id="sa-sort">
+        <option value="pay">Lowest payment</option>
+        <option value="due">Lowest due at signing</option>
+        <option value="make">Make A–Z</option>
+      </select>
+    </label>
+  </div>
+  <p class="sa-status" id="sa-status" aria-live="polite">Loading current lease specials…</p>
+  <div class="sa-grid" id="sa-grid"></div>
+  <p class="sa-fine" id="sa-fine"></p>
+</div>
+
+<style>
+  .sa{
+    /* Tweak these to match shift-auto.com */
+    --sa-ink:#14181f; --sa-muted:#667085; --sa-line:#e4e7ec; --sa-bg:#ffffff;
+    --sa-soft:#f5f6f8; --sa-accent:#0b5fff; --sa-radius:14px;
+    font-family:inherit; color:var(--sa-ink); max-width:1200px; margin:0 auto; padding:8px 0 40px;
+  }
+  .sa *{box-sizing:border-box}
+  .sa-bar{display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;align-items:center;margin-bottom:24px}
+  .sa-filters{display:flex;flex-wrap:wrap;gap:8px}
+  .sa-chip{font:inherit;font-size:14px;padding:8px 16px;border:1px solid var(--sa-line);background:var(--sa-bg);
+    color:var(--sa-ink);border-radius:999px;cursor:pointer;transition:background .15s,border-color .15s}
+  .sa-chip:hover{border-color:var(--sa-ink)}
+  .sa-chip[aria-pressed="true"]{background:var(--sa-ink);color:#fff;border-color:var(--sa-ink)}
+  .sa-sort{font-size:14px;color:var(--sa-muted);display:flex;gap:8px;align-items:center}
+  .sa-sort select{font:inherit;font-size:14px;color:var(--sa-ink);padding:8px 12px;border:1px solid var(--sa-line);border-radius:10px;background:var(--sa-bg)}
+  .sa-chip:focus-visible,.sa-sort select:focus-visible,.sa-cta:focus-visible{outline:2px solid var(--sa-accent);outline-offset:2px}
+  .sa-status{color:var(--sa-muted);font-size:14px;margin:0 0 16px}
+  .sa-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:24px}
+  .sa-card{background:var(--sa-bg);border:1px solid var(--sa-line);border-radius:var(--sa-radius);overflow:hidden;display:flex;flex-direction:column}
+  .sa-img{aspect-ratio:16/10;background:var(--sa-soft);display:flex;align-items:center;justify-content:center;overflow:hidden}
+  .sa-img img{width:100%;height:100%;object-fit:contain;display:block}
+  .sa-img span{color:var(--sa-muted);font-size:13px}
+  .sa-body{padding:20px;display:flex;flex-direction:column;gap:16px;flex:1}
+  .sa-title{margin:0;font-size:18px;line-height:1.3;font-weight:600}
+  .sa-trim{margin:2px 0 0;font-size:14px;color:var(--sa-muted)}
+  .sa-price{display:flex;align-items:baseline;gap:6px}
+  .sa-price strong{font-size:34px;line-height:1;font-weight:600;letter-spacing:-.02em}
+  .sa-price span{color:var(--sa-muted);font-size:14px}
+  .sa-facts{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px;margin:0;padding:16px 0 0;border-top:1px solid var(--sa-line)}
+  .sa-facts div{min-width:0}
+  .sa-facts dt{font-size:12px;color:var(--sa-muted);margin:0 0 2px}
+  .sa-facts dd{margin:0;font-size:15px;font-weight:500}
+  .sa-note{font-size:13px;color:var(--sa-muted);margin:0;line-height:1.45}
+  .sa-foot{margin-top:auto;display:flex;justify-content:space-between;align-items:center;gap:12px}
+  .sa-exp{font-size:12px;color:var(--sa-muted)}
+  .sa-cta{font:inherit;font-size:14px;font-weight:500;text-decoration:none;background:var(--sa-ink);color:#fff;padding:10px 18px;border-radius:10px}
+  .sa-cta:hover{background:var(--sa-accent)}
+  .sa-fine{margin:32px 0 0;font-size:12px;line-height:1.6;color:var(--sa-muted);max-width:900px}
+  @media (max-width:520px){.sa-grid{grid-template-columns:1fr}}
+</style>
+
+<script>
+(function(){
+  // 1) Point this at the leases.json your GitHub Pages site publishes (see README)
+  var DATA_URL = "https://YOUR-GITHUB-USERNAME.github.io/shift-leases/data/leases.json";
+  // 2) Where "Get this deal" sends people (your Squarespace contact/inquiry page)
+  var INQUIRY_URL = "/contact";
+  var STALE_AFTER_HOURS = 48; // hide the whole feed if the scraper stops updating
+
+  var state = { all: [], make: "All", sort: "pay" };
+  var $ = function(id){ return document.getElementById(id); };
+  var money = function(n){ return "$" + Number(n).toLocaleString("en-US"); };
+  var esc = function(s){ var d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; };
+
+  function render(){
+    var rows = state.all.filter(function(l){ return state.make === "All" || l.make === state.make; });
+    rows.sort(function(a,b){
+      if(state.sort === "due") return a.due_at_signing - b.due_at_signing;
+      if(state.sort === "make") return (a.make+a.model).localeCompare(b.make+b.model);
+      return a.monthly_payment - b.monthly_payment;
+    });
+    $("sa-grid").innerHTML = rows.map(function(l){
+      var link = INQUIRY_URL + "?deal=" + encodeURIComponent(l.year+" "+l.make+" "+l.model);
+      var rebate = l.rebates_required && l.rebates_required.length
+        ? '<p class="sa-note">Requires: ' + l.rebates_required.map(esc).join(", ") + '</p>' : "";
+      var img = l.image_url
+        ? '<img loading="lazy" src="'+esc(l.image_url)+'" alt="'+esc(l.year+" "+l.make+" "+l.model)+'">'
+        : '<span>Photo coming soon</span>';
+      return '<article class="sa-card"><div class="sa-img">'+img+'</div><div class="sa-body">'+
+        '<div><h3 class="sa-title">'+esc(l.year)+' '+esc(l.make)+' '+esc(l.model)+'</h3>'+
+        (l.trim ? '<p class="sa-trim">'+esc(l.trim)+'</p>' : '')+'</div>'+
+        '<div class="sa-price"><strong>'+money(l.monthly_payment)+'</strong><span>/mo for '+esc(l.term_months)+' months</span></div>'+
+        '<dl class="sa-facts">'+
+          '<div><dt>Miles per year</dt><dd>'+Number(l.miles_per_year).toLocaleString("en-US")+'</dd></div>'+
+          '<div><dt>Due at signing</dt><dd>'+money(l.due_at_signing)+'</dd></div>'+
+          '<div><dt>Money down</dt><dd>'+money(l.down_payment)+'</dd></div>'+
+          '<div><dt>Rebates</dt><dd>'+(l.rebates_applied ? money(l.rebates_applied)+' applied' : 'None')+'</dd></div>'+
+        '</dl>'+ rebate +
+        '<div class="sa-foot"><span class="sa-exp">'+(l.expires ? 'Ends '+esc(l.expires) : '')+'</span>'+
+        '<a class="sa-cta" href="'+link+'">Get this deal</a></div></div></article>';
+    }).join("");
+    $("sa-status").textContent = rows.length + (rows.length === 1 ? " lease special" : " lease specials");
+  }
+
+  function filters(){
+    var makes = ["All"].concat(Array.from(new Set(state.all.map(function(l){return l.make;}))).sort());
+    $("sa-filters").innerHTML = makes.map(function(m){
+      return '<button class="sa-chip" aria-pressed="'+(m===state.make)+'" data-make="'+esc(m)+'">'+esc(m)+'</button>';
+    }).join("");
+  }
+
+  $("sa-filters").addEventListener("click", function(e){
+    var b = e.target.closest("button"); if(!b) return;
+    state.make = b.getAttribute("data-make"); filters(); render();
+  });
+  $("sa-sort").addEventListener("change", function(e){ state.sort = e.target.value; render(); });
+
+  fetch(DATA_URL, { cache: "no-cache" }).then(function(r){
+    if(!r.ok) throw new Error("HTTP "+r.status); return r.json();
+  }).then(function(d){
+    var ageH = (Date.now() - new Date(d.updated_at).getTime()) / 36e5;
+    if(isNaN(ageH) || ageH > STALE_AFTER_HOURS){
+      $("sa-status").textContent = "Our lease specials are being refreshed. Contact us for current offers.";
+      return;
+    }
+    var today = new Date().toISOString().slice(0,10);
+    state.all = (d.leases || []).filter(function(l){ return !l.expires || l.expires >= today; });
+    var upd = new Date(d.updated_at).toLocaleString("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
+    $("sa-fine").textContent = "Last updated " + upd + ". " + (d.disclaimer || "");
+    filters(); render();
+  }).catch(function(){
+    $("sa-status").textContent = "Lease specials are temporarily unavailable. Contact us for current offers.";
+  });
+})();
+</script>

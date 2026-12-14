@@ -1,0 +1,8 @@
+{
+  "updated_at": "2026-12-14T06:00:00Z",
+  "disclaimer": "Offers are advertised by manufacturers and dealers, vary by region, and require approved credit. Payments exclude tax, registration, and fees unless stated. Always confirm final terms with Shift Auto before signing.",
+  "leases": [
+    {"make":"Toyota","model":"RAV4","year":2027,"trim":"LE AWD","monthly_payment":329,"term_months":36,"miles_per_year":10000,"due_at_signing":3299,"down_payment":0,"rebates_applied":0,"rebates_required":[],"expires":"2027-01-04","image_url":"","source":"SAMPLE","source_url":""},
+    {"make":"Honda","model":"CR-V","year":2027,"trim":"EX-L","monthly_payment":359,"term_months":36,"miles_per_year":12000,"due_at_signing":3499,"down_payment":0,"rebates_applied":1000,"rebates_required":["Loyalty"],"expires":"2027-01-04","image_url":"","source":"SAMPLE","source_url":""}
+  ]
+}
