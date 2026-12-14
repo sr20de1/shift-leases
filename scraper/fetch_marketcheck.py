@@ -28,6 +28,56 @@ DISCLAIMER = ("Offers are advertised by manufacturers and vary by region and dea
               "credit and exclude taxes, registration, and fees unless stated. Always confirm final terms with "
               "Shift Auto before signing.")
 
+# ---- What to show: the 3 best-selling models per brand (edit freely), one offer per model ----
+# Based on approximate recent U.S. sales rankings, not a live source. Names are matched loosely
+# (case, dashes and a leading make name are ignored; "EV"/"Electric" variants count as different models).
+# The run log lists every model MarketCheck returned that was NOT matched, so you can fix any naming gaps.
+TOP_MODELS = {
+    "nissan": ["Rogue", "Sentra", "Kicks"],
+    "lexus": ["RX", "NX", "TX"],
+    "infiniti": ["QX60", "QX50", "QX80"],
+    "chevrolet": ["Silverado 1500", "Equinox", "Trax"],
+    "honda": ["CR-V", "Civic", "Accord"],
+    "bmw": ["X3", "X5", "X1"],
+    "porsche": ["Macan", "Cayenne", "911"],
+    "ford": ["F-150", "Explorer", "Escape"],
+    "kia": ["Sportage", "Telluride", "Sorento"],
+    "hyundai": ["Tucson", "Santa Fe", "Elantra"],
+    "mazda": ["CX-5", "CX-50", "CX-30"],
+    "genesis": ["GV70", "GV80", "G80"],
+    "lincoln": ["Corsair", "Nautilus", "Aviator"],
+    "cadillac": ["Escalade", "XT5", "Lyriq"],
+    "volkswagen": ["Tiguan", "Atlas", "Taos"],
+    "subaru": ["Forester", "Outback", "Crosstrek"],
+    "jeep": ["Grand Cherokee", "Wrangler", "Compass"],
+    "dodge": ["Charger", "Durango", "Hornet"],
+    "ram": ["1500", "2500", "ProMaster"],
+    "gmc": ["Sierra 1500", "Terrain", "Acadia"],
+}
+PREFERRED_MILES = 10000     # prefer 10k miles/year; otherwise the closest allowance available
+
+def _norm(t): return re.sub(r"[^a-z0-9]+", " ", str(t).lower()).strip()
+
+def model_family(make_slug, model):
+    m = _norm(model)
+    for pre in (make_slug, "chevy", "vw"):
+        if m.startswith(pre + " "): m = m[len(pre) + 1:]
+    for key in TOP_MODELS.get(make_slug, []):
+        k = _norm(key)
+        if m == k or (m.startswith(k + " ") and not re.search(r"\b(ev|electric|bev)\b", m[len(k):])):
+            return key
+    return None
+
+def pick_best(leases, make_slug):
+    """One offer per top model: mileage closest to 10k first, then lowest monthly payment."""
+    best, unmatched = {}, {}
+    for l in leases:
+        fam = model_family(make_slug, l["model"])
+        if not fam: unmatched[l["model"]] = unmatched.get(l["model"], 0) + 1; continue
+        rank = (abs(l["miles_per_year"] - PREFERRED_MILES), l["monthly_payment"])
+        if fam not in best or rank < best[fam][0]: best[fam] = (rank, l)
+    return [best[k][1] for k in TOP_MODELS.get(make_slug, []) if k in best], unmatched
+
 class QuotaHit(Exception): pass
 
 def api(make, start, key):
@@ -119,15 +169,19 @@ def main():
                 start += len(d.get("listings", []))
                 if not d.get("listings") or start >= d.get("num_found", 0): break
             if unsupported: problems.append(f"{make}: not supported by MarketCheck (404)"); final += carry; continue
-            kept, drops, seen = [], {}, set()
+            valid, drops, seen = [], {}, set()
             for it in raw:
                 l, why = normalize(it, today)
                 if not l: drops[why] = drops.get(why, 0) + 1; continue
                 if l["offer_id"] in seen: continue
-                seen.add(l["offer_id"]); l["feed"] = make; l["scraped_on"] = today; kept.append(l)
-            print(f"{make}: {len(raw)} lease offers, {len(kept)} kept" + (f", dropped: {drops}" if drops else ""))
-            if old and len(kept) < len(old) * MIN_KEEP_RATIO:
-                problems.append(f"{make}: only {len(kept)} valid offers (was {len(old)}); kept previous"); kept = carry
+                seen.add(l["offer_id"]); l["feed"] = make; l["scraped_on"] = today; valid.append(l)
+            kept, unmatched = pick_best(valid, make)
+            print(f"{make}: {len(raw)} lease offers, {len(valid)} valid, {len(kept)} shown "
+                  f"({', '.join(k['model'] + ' ' + str(k['miles_per_year']) + 'mi' for k in kept) or 'none'})"
+                  + (f"; dropped: {drops}" if drops else ""))
+            if unmatched: print(f"   other models (not top 3): {dict(sorted(unmatched.items(), key=lambda x: -x[1])[:8])}")
+            if old and not kept:
+                problems.append(f"{make}: no valid offers for its top models (was {len(old)}); kept previous"); kept = carry
             final += kept
         except QuotaHit as e:
             problems.append(f"{make}: {e}"); final += carry; stopped = True
