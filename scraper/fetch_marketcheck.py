@@ -25,8 +25,8 @@ MIN_KEEP_RATIO = 0.5
 BASE = "https://api.marketcheck.com/v2/search/car/incentive"
 OUT = Path(__file__).resolve().parent.parent / "data" / "leases.json"
 DISCLAIMER = ("For general reference only; these are not offers from Shift Auto. Figures come from manufacturer-advertised "
-              "programs, vary by region and dealer, and may have changed or ended. Actual terms require approved credit "
-              "and exclude taxes, registration, and fees unless stated. Contact Shift Auto to confirm current terms.")
+              "programs, vary by region and dealer, and may have changed or ended. Actual terms require approved credit. "
+              "Money down of $0 means nothing down on the lease itself; taxes, registration/DMV fees, and other charges may still be due. Contact Shift Auto to confirm current terms.")
 
 # ---- What to show: the 5 best-selling models per brand (edit freely), one offer per model ----
 # Based on approximate recent U.S. sales rankings, not a live source. Names are matched loosely
@@ -54,6 +54,7 @@ TOP_MODELS = {
     "ram": ["1500", "2500", "3500", "ProMaster"],
     "gmc": ["Sierra 1500", "Terrain", "Acadia", "Yukon", "Canyon"],
 }
+MAX_PER_BRAND = 5
 PREFERRED_MILES = 10000     # prefer 10k miles/year; otherwise the closest allowance available
 
 def _norm(t): return re.sub(r"[^a-z0-9]+", " ", str(t).lower()).strip()
@@ -70,13 +71,20 @@ def model_family(make_slug, model):
 
 def pick_best(leases, make_slug):
     """One offer per top model (up to 5 per brand): mileage closest to 10k first, then lowest monthly payment."""
-    best, unmatched = {}, {}
+    best, unmatched, others = {}, {}, {}
     for l in leases:
         fam = model_family(make_slug, l["model"])
-        if not fam: unmatched[l["model"]] = unmatched.get(l["model"], 0) + 1; continue
+        if not fam:
+            unmatched[l["model"]] = unmatched.get(l["model"], 0) + 1
+            rk = (abs(l["miles_per_year"] - PREFERRED_MILES), l["monthly_payment"])
+            if l["model"] not in others or rk < others[l["model"]][0]: others[l["model"]] = (rk, l)
+            continue
         rank = (abs(l["miles_per_year"] - PREFERRED_MILES), l["monthly_payment"])
         if fam not in best or rank < best[fam][0]: best[fam] = (rank, l)
-    return [best[k][1] for k in TOP_MODELS.get(make_slug, []) if k in best], unmatched
+    picked = [best[k][1] for k in TOP_MODELS.get(make_slug, []) if k in best]
+    if not picked:   # none of the usual top models has a lease right now: show the brand's best available models instead
+        picked = [v[1] for v in sorted(others.values(), key=lambda x: x[0])][:MAX_PER_BRAND]
+    return picked, unmatched
 
 class QuotaHit(Exception): pass
 
@@ -145,8 +153,12 @@ def normalize(item, today):
     """Map one MarketCheck listing to a card. Returns (lease|None, reason_if_dropped)."""
     o = item.get("offer", {}); v = (o.get("vehicles") or [{}])[0]; a = (o.get("amounts") or [{}])[0]
     text = " ".join(o.get("disclaimers") or [])
+    # Lease offers only: skip finance/cash offers even if the API returns them
+    if str(o.get("offer_type") or "lease").lower() != "lease": return None, "not a lease offer"
     term_months = term_in_months(a)
     miles, miles_why = annual_miles(o.get("mileage_limit"), text, term_months)
+    due = o.get("due_at_signing")
+    if due is None: due = due_from_text(text)      # note: $0 is a real value, not "missing"
     down = o.get("down_payment")
     if down is None:
         m = re.search(r"\$([\d,]+)\s*(?:customer\s*)?down payment", text, re.I)
@@ -155,7 +167,7 @@ def normalize(item, today):
     lease = {
         "make": v.get("make"), "model": v.get("model"), "year": v.get("year"), "trim": v.get("trim") or "",
         "monthly_payment": a.get("monthly"), "term_months": term_months,
-        "miles_per_year": miles, "due_at_signing": o.get("due_at_signing") or due_from_text(text), "down_payment": down,
+        "miles_per_year": miles, "due_at_signing": due, "down_payment": down,
         "rebates_applied": 0 if group else cash,                      # untargeted cash is applied inside the advertised terms
         "rebates_required": [],
         "rebate_note": f"${cash:,} rebate for {group}; confirm eligibility" if cash and group else "",
@@ -166,15 +178,14 @@ def normalize(item, today):
         "offer_id": item.get("base_sha") or item.get("id"),
     }
     need = ("make", "model", "year", "monthly_payment", "term_months", "miles_per_year")
+    if lease["down_payment"] is None and lease["due_at_signing"] == 0: lease["down_payment"] = 0   # nothing due at signing means nothing down
     if not miles and miles_why: return None, miles_why
     missing = [k for k in need if not lease.get(k)]
     if missing: return None, "missing " + "/".join(missing)
-    # Due at signing may be absent only if money down is stated (shown as "See details" for due at signing).
-    if not lease["due_at_signing"] and not lease["down_payment"]: return None, "missing due_at_signing and money down"
     if not lease["expires"]: return None, "no expiration date"
     if lease["expires"] < today: return None, "expired"
     if lease["valid_from"] and lease["valid_from"] > today: return None, "not started yet"
-    if not (99 <= lease["monthly_payment"] <= 4000) or (lease["due_at_signing"] and lease["due_at_signing"] < lease["monthly_payment"]): return None, "implausible numbers"
+    if not (99 <= lease["monthly_payment"] <= 4000) or (lease["due_at_signing"] and 0 < lease["due_at_signing"] < lease["monthly_payment"]): return None, "implausible numbers"
     return lease, ""
 
 def main():
