@@ -5,7 +5,7 @@
     <label class="sa-sort">Sort
       <select id="sa-sort">
         <option value="pay">Lowest payment</option>
-        <option value="due">Lowest due at signing</option>
+        <option value="due">Lowest upfront cost</option>
         <option value="make">Make A–Z</option>
       </select>
     </label>
@@ -42,12 +42,14 @@
   .sa-img span{color:var(--sa-muted);font-size:13px}
   .sa-body{padding:20px;display:flex;flex-direction:column;gap:16px;flex:1}
   .sa-title{margin:0;font-size:18px;line-height:1.3;font-weight:600}
+  .sa-awd{display:inline-block;margin-left:8px;padding:1px 8px;border:1px solid var(--sa-line);border-radius:999px;font-size:12px;color:var(--sa-ink)}
   .sa-trim{margin:2px 0 0;font-size:14px;color:var(--sa-muted)}
   .sa-price{display:flex;align-items:baseline;gap:6px}
   .sa-price strong{font-size:34px;line-height:1;font-weight:600;letter-spacing:-.02em}
   .sa-price span{color:var(--sa-muted);font-size:14px}
   .sa-facts{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px;margin:0;padding:16px 0 0;border-top:1px solid var(--sa-line)}
   .sa-facts div{min-width:0}
+  .sa-facts div:last-child{grid-column:1/-1}
   .sa-facts dt{font-size:12px;color:var(--sa-muted);margin:0 0 2px}
   .sa-facts dd{margin:0;font-size:15px;font-weight:500}
   .sa-note{font-size:13px;color:var(--sa-muted);margin:0;line-height:1.45}
@@ -68,6 +70,9 @@
   var DATA_URL = "https://sr20de1.github.io/shift-leases/data/leases.json";
   // 2) Where "Get this deal" sends people (your Squarespace contact/inquiry page)
   var INQUIRY_URL = "/contact";
+  // Which single upfront amount to show on each card: "down_payment" (money down) or "due_at_signing" (cash due at signing)
+  var MONEY_FIELD = "down_payment";
+  var MONEY_LABEL = MONEY_FIELD === "due_at_signing" ? "Cash due at signing" : "Money down";
   var STALE_AFTER_HOURS = 792; // 33 days: hide the feed if a monthly run was missed
 
   var state = { all: [], make: "All", sort: "pay" };
@@ -78,7 +83,7 @@
   function render(){
     var rows = state.all.filter(function(l){ return state.make === "All" || l.make === state.make; });
     rows.sort(function(a,b){
-      if(state.sort === "due") return (a.due_at_signing == null ? 1e9 : a.due_at_signing) - (b.due_at_signing == null ? 1e9 : b.due_at_signing);
+      if(state.sort === "due") return (a[MONEY_FIELD] == null ? 1e9 : a[MONEY_FIELD]) - (b[MONEY_FIELD] == null ? 1e9 : b[MONEY_FIELD]);
       if(state.sort === "make") return (a.make+a.model).localeCompare(b.make+b.model);
       return a.monthly_payment - b.monthly_payment;
     });
@@ -93,12 +98,11 @@
         : '<span>Photo coming soon</span>';
       return '<article class="sa-card"><div class="sa-img">'+img+'</div><div class="sa-body">'+
         '<div><h3 class="sa-title">'+esc(l.year)+' '+esc(l.make)+' '+esc(l.model)+'</h3>'+
-        (l.trim ? '<p class="sa-trim">'+esc(l.trim)+'</p>' : '')+'</div>'+
+        (l.trim || l.awd ? '<p class="sa-trim">'+esc(l.trim||'')+(l.awd ? '<span class="sa-awd">AWD</span>' : '')+'</p>' : '')+'</div>'+
         '<div class="sa-price"><strong>'+money(l.monthly_payment)+'</strong><span>/mo for '+esc(l.term_months)+' months</span></div>'+
         '<dl class="sa-facts">'+
           '<div><dt>Miles per year</dt><dd>'+Number(l.miles_per_year).toLocaleString("en-US")+'</dd></div>'+
-          '<div><dt>Due at signing</dt><dd>'+(l.due_at_signing ? money(l.due_at_signing) : 'See details')+'</dd></div>'+
-          '<div><dt>Money down</dt><dd>'+(l.down_payment == null ? 'See details' : money(l.down_payment))+'</dd></div>'+
+          '<div><dt>'+MONEY_LABEL+'</dt><dd>'+(l[MONEY_FIELD] == null ? 'See details' : money(l[MONEY_FIELD]))+'</dd></div>'+
           '<div><dt>Rebates</dt><dd>'+(l.rebates_applied ? money(l.rebates_applied)+' applied' : 'None required')+'</dd></div>'+
         '</dl>'+ rebate + note + more +
         '<div class="sa-foot"><span class="sa-exp">'+(l.expires ? 'Ends '+esc(l.expires) : '')+'</span>'+
