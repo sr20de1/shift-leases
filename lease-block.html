@@ -39,7 +39,9 @@
   .sa-card{background:var(--sa-bg);border:1px solid var(--sa-line);border-radius:var(--sa-radius);overflow:hidden;display:flex;flex-direction:column}
   .sa-img{aspect-ratio:16/10;background:var(--sa-soft);display:flex;align-items:center;justify-content:center;overflow:hidden}
   .sa-img img{width:100%;height:100%;object-fit:contain;display:block}
-  .sa-img span{color:var(--sa-muted);font-size:13px}
+  .sa-img{position:relative}
+  .sa-img svg{width:72%;height:auto;color:var(--sa-muted);opacity:.8}
+  .sa-img .sa-ill{position:absolute;right:10px;bottom:8px;font-size:11px;color:var(--sa-muted);opacity:.8}
   .sa-body{padding:20px;display:flex;flex-direction:column;gap:16px;flex:1}
   .sa-title{margin:0;font-size:18px;line-height:1.3;font-weight:600}
   .sa-awd{display:inline-block;margin-left:8px;padding:1px 8px;border:1px solid var(--sa-line);border-radius:999px;font-size:12px;color:var(--sa-ink)}
@@ -80,6 +82,19 @@
   var money = function(n){ return "$" + Number(n).toLocaleString("en-US"); };
   var esc = function(s){ var d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; };
 
+  var SVG_OPEN='<svg viewBox="0 0 320 170" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="';
+  var WHEELS='<circle cx="96" cy="122" r="22"/><circle cx="96" cy="122" r="9"/><circle cx="236" cy="122" r="22"/><circle cx="236" cy="122" r="9"/>';
+  var ILL={
+    suv:'<path d="M20 140H300"/><path d="M34 120V98q0-8 10-11l30-8 22-30q4-5 12-5h104q12 0 20 9l26 28 18 6q10 3 10 12v21"/><path d="M60 120H72M118 120H214M262 120H284"/><path d="M92 82l16-24q2-3 6-3h46v27zM168 55h50q8 0 13 6l17 21h-80z"/>',
+    sedan:'<path d="M20 140H300"/><path d="M30 120V104q0-9 11-12l44-10q22-29 62-31h38q26 2 46 30l42 10q11 3 11 13v16"/><path d="M52 120H72M118 120H214M262 120H290"/><path d="M104 82q16-20 44-22h24v22zM182 60q22 2 38 22h-38z"/>',
+    pickup:'<path d="M16 140H304"/><path d="M26 120V100q0-8 10-10l34-8 20-28q4-5 12-5h62q8 0 13 7l14 34h112q6 0 6 6v30"/><path d="M52 120H72M118 120H208M254 120H284"/><path d="M96 82l14-20q2-3 6-3h38v23zM162 59h14q5 0 8 5l8 18h-30z"/><path d="M200 90v30"/>'
+  };
+  var PICKUP_RE=/\b(silverado|sierra|ram 1500|ram 2500|ram 3500|1500|2500|f-?150|f-?250|maverick|ranger|canyon|colorado|frontier|tacoma|tundra|ridgeline|santa cruz|gladiator)\b/i;
+  var SEDAN_RE=/\b(altima|sentra|versa|maxima|civic|accord|insight|elantra|sonata|k4|k5|forte|optima|mazda ?3|mazda ?6|es|is|ls|rc|g70|g80|g90|[3-8] series|i[4-7]|charger|panamera|taycan|jetta|passat|arteon|camry|corolla|crown|impreza|legacy|wrx|ct[456]|a[3-8]|s[3-8]|c-class|e-class|s-class|mustang|challenger|taurus|continental)\b/i;
+  function illustration(l){
+    var m=String(l.model||''), t=PICKUP_RE.test(m)?'pickup':(SEDAN_RE.test(m)?'sedan':'suv');
+    return SVG_OPEN+'Illustration of a '+t+'">'+ILL[t]+WHEELS+'</svg><span class="sa-ill">Illustration</span>';
+  }
   function render(){
     var rows = state.all.filter(function(l){ return state.make === "All" || l.make === state.make; });
     rows.sort(function(a,b){
@@ -95,14 +110,14 @@
       var more = l.details ? '<details class="sa-more"><summary>Offer details</summary><p>'+esc(l.details)+'</p></details>' : '';
       var img = l.image_url
         ? '<img loading="lazy" src="'+esc(l.image_url)+'" alt="'+esc(l.year+" "+l.make+" "+l.model)+'">'
-        : '<span>Photo coming soon</span>';
+        : illustration(l);
       return '<article class="sa-card"><div class="sa-img">'+img+'</div><div class="sa-body">'+
         '<div><h3 class="sa-title">'+esc(l.year)+' '+esc(l.make)+' '+esc(l.model)+'</h3>'+
         (l.trim || l.awd ? '<p class="sa-trim">'+esc(l.trim||'')+(l.awd ? '<span class="sa-awd">AWD</span>' : '')+'</p>' : '')+'</div>'+
         '<div class="sa-price"><strong>'+money(l.monthly_payment)+'</strong><span>/mo for '+esc(l.term_months)+' months</span></div>'+
         '<dl class="sa-facts">'+
           '<div><dt>Miles per year</dt><dd>'+Number(l.miles_per_year).toLocaleString("en-US")+'</dd></div>'+
-          '<div><dt>'+MONEY_LABEL+'</dt><dd>'+(l[MONEY_FIELD] == null ? 'See details' : money(l[MONEY_FIELD]))+'</dd></div>'+
+          '<div><dt>'+(l.down_is_estimate && MONEY_FIELD === "down_payment" ? 'Est. money down' : MONEY_LABEL)+'</dt><dd>'+(l[MONEY_FIELD] == null ? 'See details' : money(l[MONEY_FIELD]))+'</dd></div>'+
           '<div><dt>Rebates</dt><dd>'+(l.rebates_applied ? money(l.rebates_applied)+' applied' : 'None required')+'</dd></div>'+
         '</dl>'+ rebate + note + more +
         '<div class="sa-foot"><span class="sa-exp">'+(l.expires ? 'Ends '+esc(l.expires) : '')+'</span>'+
