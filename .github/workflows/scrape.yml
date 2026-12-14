@@ -1,6 +1,6 @@
 name: Update lease specials
 on:
-  schedule: [{cron: "0 14 5,15,25 * *"}]   # the 5th, 15th and 25th of each month, around 9-10am Eastern
+  schedule: [{cron: "0 14 5 * *"}]   # once a month, on the 5th, around 9-10am Eastern
   workflow_dispatch:
 permissions: {contents: write}
 jobs:
