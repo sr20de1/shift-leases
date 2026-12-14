@@ -10,7 +10,8 @@
       </select>
     </label>
   </div>
-  <p class="sa-status" id="sa-status" aria-live="polite">Loading current lease specials…</p>
+  <p class="sa-intro">Typical lease payments from manufacturer-advertised programs, shown for general reference. These are not offers from Shift Auto. Your actual payment depends on credit, vehicle, and availability.</p>
+  <p class="sa-status" id="sa-status" aria-live="polite">Loading lease payment examples…</p>
   <div class="sa-grid" id="sa-grid"></div>
   <p class="sa-fine" id="sa-fine"></p>
 </div>
@@ -32,6 +33,7 @@
   .sa-sort{font-size:14px;color:var(--sa-muted);display:flex;gap:8px;align-items:center}
   .sa-sort select{font:inherit;font-size:14px;color:var(--sa-ink);padding:8px 12px;border:1px solid var(--sa-line);border-radius:10px;background:var(--sa-bg)}
   .sa-chip:focus-visible,.sa-sort select:focus-visible,.sa-cta:focus-visible{outline:2px solid var(--sa-accent);outline-offset:2px}
+  .sa-intro{font-size:14px;line-height:1.5;color:var(--sa-muted);max-width:760px;margin:0 0 16px}
   .sa-status{color:var(--sa-muted);font-size:14px;margin:0 0 16px}
   .sa-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:24px}
   .sa-card{background:var(--sa-bg);border:1px solid var(--sa-line);border-radius:var(--sa-radius);overflow:hidden;display:flex;flex-direction:column}
@@ -76,12 +78,12 @@
   function render(){
     var rows = state.all.filter(function(l){ return state.make === "All" || l.make === state.make; });
     rows.sort(function(a,b){
-      if(state.sort === "due") return a.due_at_signing - b.due_at_signing;
+      if(state.sort === "due") return (a.due_at_signing == null ? 1e9 : a.due_at_signing) - (b.due_at_signing == null ? 1e9 : b.due_at_signing);
       if(state.sort === "make") return (a.make+a.model).localeCompare(b.make+b.model);
       return a.monthly_payment - b.monthly_payment;
     });
     $("sa-grid").innerHTML = rows.map(function(l){
-      var link = INQUIRY_URL + "?deal=" + encodeURIComponent(l.year+" "+l.make+" "+l.model);
+      var link = INQUIRY_URL + "?lease=" + encodeURIComponent(l.year+" "+l.make+" "+l.model);
       var rebate = l.rebates_required && l.rebates_required.length
         ? '<p class="sa-note">Requires: ' + l.rebates_required.map(esc).join(", ") + '</p>' : "";
       var note = l.rebate_note ? '<p class="sa-note">Also available: '+esc(l.rebate_note)+'</p>' : '';
@@ -95,14 +97,14 @@
         '<div class="sa-price"><strong>'+money(l.monthly_payment)+'</strong><span>/mo for '+esc(l.term_months)+' months</span></div>'+
         '<dl class="sa-facts">'+
           '<div><dt>Miles per year</dt><dd>'+Number(l.miles_per_year).toLocaleString("en-US")+'</dd></div>'+
-          '<div><dt>Due at signing</dt><dd>'+money(l.due_at_signing)+'</dd></div>'+
+          '<div><dt>Due at signing</dt><dd>'+(l.due_at_signing ? money(l.due_at_signing) : 'See details')+'</dd></div>'+
           '<div><dt>Money down</dt><dd>'+(l.down_payment == null ? 'See details' : money(l.down_payment))+'</dd></div>'+
           '<div><dt>Rebates</dt><dd>'+(l.rebates_applied ? money(l.rebates_applied)+' applied' : 'None required')+'</dd></div>'+
         '</dl>'+ rebate + note + more +
         '<div class="sa-foot"><span class="sa-exp">'+(l.expires ? 'Ends '+esc(l.expires) : '')+'</span>'+
-        '<a class="sa-cta" href="'+link+'">Get this deal</a></div></div></article>';
+        '<a class="sa-cta" href="'+link+'">Ask about this lease</a></div></div></article>';
     }).join("");
-    $("sa-status").textContent = rows.length + (rows.length === 1 ? " lease special" : " lease specials");
+    $("sa-status").textContent = rows.length + (rows.length === 1 ? " lease example" : " lease examples");
   }
 
   function filters(){
