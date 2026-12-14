@@ -55,9 +55,24 @@ TOP_MODELS = {
     "gmc": ["Sierra 1500", "Terrain", "Acadia", "Yukon", "Canyon"],
 }
 MAX_PER_BRAND = 5
-PREFERRED_MILES = 10000     # prefer 10k miles/year; otherwise the closest allowance available
+PREFERRED_MILES = 10000     # then prefer 10k miles/year; otherwise the closest allowance available (AWD/4WD offers are preferred before this)
 
 def _norm(t): return re.sub(r"[^a-z0-9]+", " ", str(t).lower()).strip()
+
+AWD_WORDS = re.compile(r"\b(awd|4wd|4x4|xdrive|4matic|quattro|4motion|sh-awd|e-4orce|all[- ]wheel drive|four[- ]wheel drive)\b", re.I)
+TWO_WD_WORDS = re.compile(r"\b(2wd|fwd|rwd|front[- ]wheel drive|rear[- ]wheel drive)\b", re.I)
+AWD_STANDARD = {"subaru": {"forester", "outback", "crosstrek", "ascent", "impreza", "wrx", "solterra", "legacy"}}   # Subaru AWD is standard on these
+
+def is_awd(make_slug, model, trim, details):
+    """AWD/4WD if the model, trim or the vehicle description in the disclosure says so (and doesn't say 2WD/FWD/RWD)."""
+    blob = f"{model} {trim} {(details or '')[:300]}"
+    if TWO_WD_WORDS.search(blob) and not AWD_WORDS.search(blob): return False
+    if AWD_WORDS.search(blob): return True
+    return _norm(model) in AWD_STANDARD.get(make_slug, set())
+
+def _rank(l):
+    """Lower is better: AWD first, then closest to 10k miles/year, then lowest payment."""
+    return (0 if l.get("awd") else 1, abs(l["miles_per_year"] - PREFERRED_MILES), l["monthly_payment"])
 
 def model_family(make_slug, model):
     m = _norm(model)
@@ -76,10 +91,10 @@ def pick_best(leases, make_slug):
         fam = model_family(make_slug, l["model"])
         if not fam:
             unmatched[l["model"]] = unmatched.get(l["model"], 0) + 1
-            rk = (abs(l["miles_per_year"] - PREFERRED_MILES), l["monthly_payment"])
+            rk = _rank(l)
             if l["model"] not in others or rk < others[l["model"]][0]: others[l["model"]] = (rk, l)
             continue
-        rank = (abs(l["miles_per_year"] - PREFERRED_MILES), l["monthly_payment"])
+        rank = _rank(l)
         if fam not in best or rank < best[fam][0]: best[fam] = (rank, l)
     picked = [best[k][1] for k in TOP_MODELS.get(make_slug, []) if k in best]
     if not picked:   # none of the usual top models has a lease right now: show the brand's best available models instead
@@ -149,6 +164,10 @@ def due_from_text(text):
     vals = {int(float(x.replace(",", ""))) for x in found}
     return vals.pop() if len(vals) == 1 else None
 
+def make_slug_of(make):
+    m = _norm(make or "")
+    return {"chevy": "chevrolet", "vw": "volkswagen", "mercedes benz": "mercedes"}.get(m, m.replace(" ", ""))
+
 def normalize(item, today):
     """Map one MarketCheck listing to a card. Returns (lease|None, reason_if_dropped)."""
     o = item.get("offer", {}); v = (o.get("vehicles") or [{}])[0]; a = (o.get("amounts") or [{}])[0]
@@ -174,6 +193,7 @@ def normalize(item, today):
         "expires": mdy(o.get("valid_through", "")), "valid_from": mdy(o.get("valid_from", "")),
         "image_url": (o.get("photo_links") or [""])[0],
         "details": (o.get("disclaimers") or [""])[0].strip()[:1800],
+        "awd": is_awd(make_slug_of(v.get("make")), v.get("model") or "", v.get("trim") or "", (o.get("disclaimers") or [""])[0]),
         "source": "marketcheck/" + (item.get("source") or ""), "source_url": o.get("offer_link") or "",
         "offer_id": item.get("base_sha") or item.get("id"),
     }
