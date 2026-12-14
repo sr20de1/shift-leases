@@ -19,8 +19,8 @@ MAKES = ["nissan", "lexus", "infiniti", "chevrolet", "honda", "bmw", "porsche", 
          "mazda", "genesis", "lincoln", "cadillac", "volkswagen", "subaru", "jeep", "dodge", "ram", "gmc"]
                                                        # add "toyota" etc. here if you want more brands
 ROWS = 50
-MAX_CALLS = int(os.environ.get("MAX_CALLS", "30"))       # per run; 15 runs/month x 30 = 450 (free plan = 500)
-MAX_CARRY_DAYS = 5
+MAX_CALLS = int(os.environ.get("MAX_CALLS", "70"))       # per run safety cap (each brand takes ~1-4 calls)
+MAX_CARRY_DAYS = 12                                    # a failed brand keeps its last good offers until the next scheduled run
 MIN_KEEP_RATIO = 0.5
 BASE = "https://api.marketcheck.com/v2/search/car/incentive"
 OUT = Path(__file__).resolve().parent.parent / "data" / "leases.json"
@@ -33,16 +33,26 @@ class QuotaHit(Exception): pass
 def api(make, start, key):
     q = urllib.parse.urlencode({"api_key": key, "offer_type": "lease", "rows": ROWS, "start": start})
     req = urllib.request.Request(f"{BASE}/{make}/{ZIP}?{q}", headers={"Accept": "application/json"})
-    for attempt in range(3):
+    for attempt in range(4):
+        time.sleep(0.5)                                   # stay under the 5-calls-per-second limit
         try:
             with urllib.request.urlopen(req, timeout=60) as r: return json.load(r)
         except urllib.error.HTTPError as e:
             if e.code == 404: return {"num_found": 0, "listings": [], "unsupported": True}
-            if e.code == 429: raise QuotaHit("MarketCheck quota or rate limit reached (HTTP 429)")
-            if e.code >= 500 and attempt < 2: time.sleep(3 * (attempt + 1)); continue
+            if e.code == 429:
+                h = {k: v for k, v in e.headers.items() if any(w in k.lower() for w in ("limit", "quota", "retry"))}
+                print(f"  429 for {make}; rate/quota headers: {h}")
+                quota_left = [v for k, v in h.items() if "quota" in k.lower() and "remain" in k.lower()]
+                if quota_left and str(quota_left[0]).strip() == "0":
+                    raise QuotaHit("MarketCheck monthly quota used up (HTTP 429)")
+                if attempt < 3:                           # looks like a per-second limit: wait and retry
+                    wait = h.get("Retry-After") or h.get("retry-after") or 3
+                    time.sleep(min(int(wait) if str(wait).isdigit() else 3, 30)); continue
+                raise QuotaHit("MarketCheck rate or quota limit (HTTP 429) after retries")
+            if e.code >= 500 and attempt < 3: time.sleep(3 * (attempt + 1)); continue
             raise RuntimeError(f"HTTP {e.code}")
         except urllib.error.URLError:
-            if attempt < 2: time.sleep(3); continue
+            if attempt < 3: time.sleep(3); continue
             raise RuntimeError("network error")
 
 def mdy(s):
