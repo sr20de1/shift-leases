@@ -26,7 +26,7 @@ BASE = "https://api.marketcheck.com/v2/search/car/incentive"
 OUT = Path(__file__).resolve().parent.parent / "data" / "leases.json"
 DISCLAIMER = ("For general reference only; these are not offers from Shift Auto. Figures come from manufacturer-advertised "
               "programs, vary by region and dealer, and may have changed or ended. Actual terms require approved credit. "
-              "Money down of $0 means nothing down on the lease itself; taxes, registration/DMV fees, and other charges may still be due. Contact Shift Auto to confirm current terms.")
+              "Money down of $0 means nothing down on the lease itself; taxes, registration/DMV fees, and other charges may still be due. \"Est. money down\" is calculated as the amount due at signing minus the first monthly payment and may differ from the actual cap cost reduction. Contact Shift Auto to confirm current terms.")
 
 # ---- What to show: the 5 best-selling models per brand (edit freely), one offer per model ----
 # Based on approximate recent U.S. sales rankings, not a live source. Names are matched loosely
@@ -55,6 +55,11 @@ TOP_MODELS = {
     "gmc": ["Sierra 1500", "Terrain", "Acadia", "Yukon", "Canyon"],
 }
 MAX_PER_BRAND = 5
+# Some brands (Chevrolet, GMC, Ford, Lincoln, Mazda) state only the cash due at signing, never a down payment.
+# When True, those cards show an ESTIMATE labeled "Est. money down" = due at signing minus the first monthly payment.
+# It can overstate real cap cost reduction by upfront fees (e.g. acquisition fee, often $650-$1,000). Set False for "See details".
+ESTIMATE_MISSING_DOWN = True
+MANUAL = Path(__file__).resolve().parent.parent / "data" / "manual_offers.json"
 PREFERRED_MILES = 10000     # then prefer 10k miles/year; otherwise the closest allowance available (AWD/4WD offers are preferred before this)
 
 def _norm(t): return re.sub(r"[^a-z0-9]+", " ", str(t).lower()).strip()
@@ -164,9 +169,34 @@ def due_from_text(text):
     vals = {int(float(x.replace(",", ""))) for x in found}
     return vals.pop() if len(vals) == 1 else None
 
+def display_make(make):
+    m = (make or "").strip()
+    fixed = {"infiniti": "Infiniti", "kia": "Kia", "ram": "Ram", "bmw": "BMW", "gmc": "GMC", "vw": "Volkswagen",
+             "chevy": "Chevrolet", "mercedes-benz": "Mercedes-Benz", "land rover": "Land Rover"}
+    return fixed.get(m.lower(), m.title() if m.isupper() else m)
+
 def make_slug_of(make):
     m = _norm(make or "")
     return {"chevy": "chevrolet", "vw": "volkswagen", "mercedes benz": "mercedes"}.get(m, m.replace(" ", ""))
+
+DOWN_PATTERNS = (r"\$\s?([\d,]+)\s*(?:customer\s*)?(?:cash\s*)?down\s*payment",
+                 r"down\s*payment\s*(?:of)?\s*\$\s?([\d,]+)",
+                 r"\$\s?([\d,]+)\s*(?:cap(?:italized)? cost reduction|customer cash down)")
+
+def money_down(field, due, text):
+    """Money down, in order of trust:
+    1) an amount the offer's own disclosure states as a down payment (e.g. 'includes $0 down payment');
+       if the text states several different amounts, we don't guess;
+    2) $0 when nothing is due at signing;
+    3) the data field, but ONLY if it differs from due-at-signing. Some brands' feeds simply repeat the
+       due-at-signing amount in the down-payment field (seen with Nissan and Lexus), which would overstate it."""
+    vals = {int(x.replace(",", "")) for p in DOWN_PATTERNS for x in re.findall(p, text, re.I)}
+    if len(vals) == 1: return vals.pop()
+    if len(vals) > 1: return None
+    if due == 0: return 0
+    if field is None: return None
+    if due is not None and field == due: return None
+    return field
 
 def normalize(item, today):
     """Map one MarketCheck listing to a card. Returns (lease|None, reason_if_dropped)."""
@@ -178,15 +208,16 @@ def normalize(item, today):
     miles, miles_why = annual_miles(o.get("mileage_limit"), text, term_months)
     due = o.get("due_at_signing")
     if due is None: due = due_from_text(text)      # note: $0 is a real value, not "missing"
-    down = o.get("down_payment")
-    if down is None:
-        m = re.search(r"\$([\d,]+)\s*(?:customer\s*)?down payment", text, re.I)
-        down = int(m.group(1).replace(",", "")) if m else None     # None => card says "See offer details"
+    down = money_down(o.get("down_payment"), due, text)           # None => card says "See details"
+    down_is_estimate = False
+    pay = a.get("monthly")
+    if down is None and ESTIMATE_MISSING_DOWN and due and pay and due > 0:
+        down, down_is_estimate = max(0, int(due) - int(pay)), True
     cash, group = o.get("cashback_amount") or 0, (o.get("cashback_target_group") or "").strip()
     lease = {
-        "make": v.get("make"), "model": v.get("model"), "year": v.get("year"), "trim": v.get("trim") or "",
+        "make": display_make(v.get("make")), "model": v.get("model"), "year": v.get("year"), "trim": v.get("trim") or "",
         "monthly_payment": a.get("monthly"), "term_months": term_months,
-        "miles_per_year": miles, "due_at_signing": due, "down_payment": down,
+        "miles_per_year": miles, "due_at_signing": due, "down_payment": down, "down_is_estimate": down_is_estimate,
         "rebates_applied": 0 if group else cash,                      # untargeted cash is applied inside the advertised terms
         "rebates_required": [],
         "rebate_note": f"${cash:,} rebate for {group}; confirm eligibility" if cash and group else "",
@@ -207,6 +238,25 @@ def normalize(item, today):
     if lease["valid_from"] and lease["valid_from"] > today: return None, "not started yet"
     if not (99 <= lease["monthly_payment"] <= 4000) or (lease["due_at_signing"] and 0 < lease["due_at_signing"] < lease["monthly_payment"]): return None, "implausible numbers"
     return lease, ""
+
+def load_manual(today, now):
+    """Offers you type in yourself (data/manual_offers.json). A manual offer REPLACES every feed offer for the same
+    make + model (e.g. a manual 'QX60 Luxe AWD' replaces the feed's 'QX60 Pure'). Incomplete or expired entries are skipped."""
+    if not MANUAL.exists(): return [], []
+    try: raw = json.loads(MANUAL.read_text()).get("offers", [])
+    except Exception as e: return [], [f"manual_offers.json could not be read: {e}"]
+    out, notes = [], []
+    for m in raw:
+        name = f"{m.get('make')} {m.get('model')} {m.get('trim') or ''}".strip()
+        need = ("make", "model", "year", "monthly_payment", "term_months", "miles_per_year", "expires")
+        if any(m.get(k) in (None, "") for k in need): notes.append(f"manual offer '{name}' is incomplete; ignored"); continue
+        if m["expires"] < today: notes.append(f"manual offer '{name}' expired {m['expires']}; ignored"); continue
+        l = {"trim": "", "due_at_signing": None, "down_payment": None, "down_is_estimate": False, "rebates_applied": 0,
+             "rebates_required": [], "rebate_note": "", "image_url": "", "details": "", "source_url": "", **m}
+        l["make"] = display_make(l["make"]); l["awd"] = bool(m.get("awd", is_awd(make_slug_of(l["make"]), l["model"], l["trim"], l["details"])))
+        l["source"] = "manual"; l["feed"] = "manual"; l["scraped_on"] = today; l["offer_id"] = "manual-" + _norm(name)
+        out.append(l)
+    return out, notes
 
 def main():
     key = os.environ.get("MARKETCHECK_API_KEY")
@@ -239,7 +289,7 @@ def main():
                 if not l:
                     drops[why] = drops.get(why, 0) + 1
                     if why not in samples and len(samples) < 3:
-                        ofr = it.get("offer", {}); samples[why] = {k: ofr.get(k) for k in ("amounts", "due_at_signing", "mileage_limit", "down_payment")}
+                        ofr = it.get("offer", {}); samples[why] = json.dumps({k: v for k, v in ofr.items() if k not in ("photo_links",)})[:1400]
                     continue
                 if l["offer_id"] in seen: continue
                 seen.add(l["offer_id"]); l["feed"] = make; l["scraped_on"] = today; valid.append(l)
@@ -257,6 +307,14 @@ def main():
             problems.append(f"{make}: {e}"); final += carry; stopped = True
         except Exception as e:
             problems.append(f"{make}: {e}"); final += carry
+    man, man_notes = load_manual(today, now)
+    if man:
+        replaced = {(l["make"].lower(), _norm(l["model"])) for l in man}
+        final = [l for l in final if (l["make"].lower(), _norm(l["model"])) not in replaced]
+        final += man
+        print(f"manual offers added: {[l['make'] + ' ' + l['model'] + ' ' + l['trim'] for l in man]}")
+    for n in man_notes: print(f"note: {n}")
+    problems += [n for n in man_notes if "could not be read" in n]
     print(f"API calls used this run: {calls}")
 
     if not final:
