@@ -198,13 +198,24 @@ def money_down(field, due, text):
     if due is not None and field == due: return None
     return field
 
+def term_from_totals(o, a, text):
+    """Some offers (seen with Volkswagen) leave the term blank. Recover it from the stated total of monthly payments
+    (total / monthly payment, only if it divides evenly into a normal 12-60 month lease), or from wording like
+    'for 36 months' if the disclosure gives exactly one such number. Otherwise None (the offer is then dropped)."""
+    pay, total = a.get("monthly"), o.get("total_monthly_payments")
+    if pay and total:
+        n = total / pay
+        if abs(n - round(n)) < 0.02 and 12 <= round(n) <= 60: return int(round(n))
+    said = {int(x) for x in re.findall(r"(?:for|term of)\s*(\d{2})\s*months", text, re.I)}
+    return said.pop() if len(said) == 1 and 12 <= next(iter(said)) <= 60 else None
+
 def normalize(item, today):
     """Map one MarketCheck listing to a card. Returns (lease|None, reason_if_dropped)."""
     o = item.get("offer", {}); v = (o.get("vehicles") or [{}])[0]; a = (o.get("amounts") or [{}])[0]
     text = " ".join(o.get("disclaimers") or [])
     # Lease offers only: skip finance/cash offers even if the API returns them
     if str(o.get("offer_type") or "lease").lower() != "lease": return None, "not a lease offer"
-    term_months = term_in_months(a)
+    term_months = term_in_months(a) or term_from_totals(o, a, text)
     miles, miles_why = annual_miles(o.get("mileage_limit"), text, term_months)
     due = o.get("due_at_signing")
     if due is None: due = due_from_text(text)      # note: $0 is a real value, not "missing"
