@@ -64,6 +64,8 @@
   .sa-exp{font-size:12px;color:var(--sa-muted)}
   .sa-cta{font:inherit;font-size:14px;font-weight:500;text-decoration:none;background:var(--sa-ink);color:#fff;padding:10px 18px;border-radius:10px}
   .sa-cta:hover{background:var(--sa-accent)}
+  .sa-alt{margin:2px 0 0;font-size:12px;color:var(--sa-muted);line-height:1.5}
+  .sa-alt a{color:var(--sa-ink);text-decoration:underline;text-underline-offset:2px}
   .sa-fine{margin:32px 0 0;font-size:12px;line-height:1.6;color:var(--sa-muted);max-width:900px}
   @media (max-width:520px){.sa-grid{grid-template-columns:1fr}}
 </style>
@@ -74,6 +76,9 @@
   var DATA_URL = "https://sr20de1.github.io/shift-leases/data/leases.json";
   // 2) Where "Get this deal" sends people (your Squarespace contact/inquiry page)
   var INQUIRY_URL = "/contact";
+  // Phone and email used by the Text / Call / Email links on each card
+  var PHONE_E164 = "+15163412886", PHONE_LABEL = "(516) 341-2886", EMAIL = "sales@shift-auto.com";
+  var IS_MOBILE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "");
   // Which single upfront amount to show on each card: "down_payment" (money down) or "due_at_signing" (cash due at signing)
   var MONEY_FIELD = "down_payment";
   var MONEY_LABEL = MONEY_FIELD === "due_at_signing" ? "Cash due at signing" : "Money down";
@@ -105,7 +110,12 @@
       return a.monthly_payment - b.monthly_payment;
     });
     $("sa-grid").innerHTML = rows.map(function(l){
-      var link = INQUIRY_URL + "?lease=" + encodeURIComponent(l.year+" "+l.make+" "+l.model);
+      var car = l.year+" "+l.make+" "+l.model+(l.trim ? " "+l.trim : "")+(l.awd && !/awd|4wd|4x4/i.test(l.trim||"") ? " AWD" : "");
+      var seen = "the "+car+" lease example ("+money(l.monthly_payment)+"/mo, "+l.term_months+" months, "+Number(l.miles_per_year).toLocaleString("en-US")+" miles/yr) on your website";
+      var smsHref = "sms:"+PHONE_E164+"?&body="+encodeURIComponent("Hi Shift Auto, I'm interested in "+seen+". Can you tell me what's available for me?");
+      var mailHref = "mailto:"+EMAIL+"?subject="+encodeURIComponent("Lease question: "+car)+"&body="+encodeURIComponent("Hi Shift Auto,\n\nI'm interested in "+seen+". Can you tell me what's available for me?\n\nName:\nPhone:\n");
+      var link = IS_MOBILE ? smsHref : INQUIRY_URL + "?lease=" + encodeURIComponent(car);
+      var ctaText = IS_MOBILE ? "Text about this lease" : "Ask about this lease";
       var rebate = l.rebates_required && l.rebates_required.length
         ? '<p class="sa-note">Requires: ' + l.rebates_required.map(esc).join(", ") + '</p>' : "";
       var note = l.rebate_note ? '<p class="sa-note">Also available: '+esc(l.rebate_note)+'</p>' : '';
@@ -123,7 +133,8 @@
           '<div><dt>Rebates</dt><dd>'+(l.rebates_applied ? money(l.rebates_applied)+' applied' : 'None required')+'</dd></div>'+
         '</dl>'+ rebate + note + more +
         '<div class="sa-foot"><span class="sa-exp">'+(l.expires ? 'Ends '+esc(l.expires) : '')+'</span>'+
-        '<a class="sa-cta" href="'+link+'">Ask about this lease</a></div></div></article>';
+        '<a class="sa-cta" href="'+link+'">'+ctaText+'</a></div>'+
+        '<p class="sa-alt">Prefer to call or email? <a href="tel:'+PHONE_E164+'">'+PHONE_LABEL+'</a> &middot; <a href="'+mailHref+'">Email us</a></p></div></article>';
     }).join("");
     $("sa-status").textContent = rows.length + (rows.length === 1 ? " lease example" : " lease examples");
   }
